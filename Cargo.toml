@@ -1,0 +1,51 @@
+[package]
+name = "simplestats-laravel-rust-client"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Server-side SimpleStats analytics for Laravel for Rust: visitors, registrations, logins, payments and page views"
+license = "MIT"
+repository = "https://github.com/simplestats-io/laravel-rust-client"
+homepage = "https://simplestats.io/laravel-rust-analytics"
+documentation = "https://docs.rs/simplestats-laravel-rust-client"
+readme = "README.md"
+keywords = ["analytics", "laravel", "tracking", "gdpr", "server-side"]
+categories = ["web-programming", "web-programming::http-server"]
+include = ["src/**/*", "Cargo.toml", "README.md", "CHANGELOG.md", "LICENSE"]
+
+[lib]
+name = "simplestats"
+
+[dependencies]
+form_urlencoded = "1"
+laravel-rust = { version = "0.1", default-features = false, features = ["database"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt"] }
+tracing = "0.1"
+ua-detector = { version = "0.4", optional = true }
+percent-encoding = "2"
+url = "2"
+
+[dev-dependencies]
+laravel-rust = { version = "0.1", default-features = false, features = ["database-sqlite"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# The framework's `database` feature only compiles together with a driver. Applications always
+# enable theirs (`database-postgres`, ...), which Cargo unifies with this crate's `database`.
+# These features exist for building the crate on its own (docs.rs, CI without the dev-dependency).
+[features]
+# Matomo-grade bot detection through `ua-detector` (LGPL-3.0-or-later), off by default so the
+# crate stays free of LGPL code. Without it, a dependency-free heuristic is used.
+bot-detection = ["dep:ua-detector"]
+postgres = ["laravel-rust/database-postgres"]
+mysql = ["laravel-rust/database-mysql"]
+sqlite = ["laravel-rust/database-sqlite"]
+
+[package.metadata.docs.rs]
+features = ["sqlite"]
+
+# The bot detector's tree is slow to build unoptimized...
+[profile.dev.package.ua-detector]
+opt-level = 3
