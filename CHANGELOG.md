@@ -2,6 +2,12 @@
 
 All notable changes to `simplestats-laravel-rust-client` will be documented in this file.
 
+## v1.0.1 - 2026-12-01
+
+### Changed
+
+- Follows Laravel's renaming of "Laravel for Rust" to "Laravel Rust" in the docs, the crate description and the untrusted-proxy log warning. No behaviour changes.
+
 ## v1.0.0 - 2026-12-01
 
 The first release of the official SimpleStats client for [Laravel for Rust](https://laravel.com/rust).
