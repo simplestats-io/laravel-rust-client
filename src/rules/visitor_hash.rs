@@ -12,9 +12,10 @@ pub fn make(ip: Option<&str>, user_agent: Option<&str>, day: &str, salt: &str) -
     hasher.update(day);
     hasher.update(salt);
 
-    let mut hash = format!("{:x}", hasher.finalize());
-    hash.truncate(32);
-    hash
+    hasher.finalize()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 #[cfg(test)]

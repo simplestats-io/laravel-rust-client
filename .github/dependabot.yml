@@ -14,3 +14,6 @@ updates:
       interval: "weekly"
     labels:
       - "dependencies"
+    # Its refs are toolchain choices, not versions: `stable` and the MSRV pin `1.99` are intentional.
+    ignore:
+      - dependency-name: "dtolnay/rust-toolchain"
