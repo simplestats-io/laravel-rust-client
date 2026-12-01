@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::tracking::{ResolvesVisitorCustomProperties, TrackablePayment, TrackablePerson};
 use crate::{commands, middleware, page_views, rules, tracking};
 
-/// Registers SimpleStats in a Laravel for Rust application:
+/// Registers SimpleStats in a Laravel Rust application:
 ///
 /// ```ignore
 /// .with_providers(|providers| {

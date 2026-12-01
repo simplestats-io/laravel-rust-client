@@ -43,7 +43,7 @@ jobs:
       - run: cargo test
       - run: cargo test --features bot-detection
 
-  # Laravel for Rust needs Rust 1.99, so that is the oldest version the crate supports.
+  # Laravel Rust needs Rust 1.99, so that is the oldest version the crate supports.
   msrv:
     runs-on: ubuntu-latest
     timeout-minutes: 30

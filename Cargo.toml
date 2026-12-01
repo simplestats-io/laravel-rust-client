@@ -1,9 +1,9 @@
 [package]
 name = "simplestats-laravel-rust-client"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 rust-version = "1.99"
-description = "Server-side SimpleStats analytics for Laravel for Rust: visitors, registrations, logins, payments and page views"
+description = "Server-side SimpleStats analytics for Laravel Rust: visitors, registrations, logins, payments and page views"
 license = "MIT"
 repository = "https://github.com/simplestats-io/laravel-rust-client"
 homepage = "https://simplestats.io/laravel-rust-analytics"

@@ -42,7 +42,7 @@ pub(crate) fn warn_about_private_ip(ip: &str) {
 
     if claim_warning(&LAST_PROXY_WARNING, laravel::now().timestamp().as_second()) {
         tracing::warn!(
-            "[simplestats] Tracked a visitor with the private IP address {ip}. Your app runs behind a reverse proxy or load balancer that Laravel for Rust does not trust, so every visitor gets the proxy's address (visitors collapse into one, countries are wrong). Trust it in src/app.rs: .with_middleware(|middleware, _| {{ middleware.trust_proxies([\"10.0.0.0/8\"]); }}), see \"Trust your reverse proxy\" in the SimpleStats README."
+            "[simplestats] Tracked a visitor with the private IP address {ip}. Your app runs behind a reverse proxy or load balancer that Laravel Rust does not trust, so every visitor gets the proxy's address (visitors collapse into one, countries are wrong). Trust it in src/app.rs: .with_middleware(|middleware, _| {{ middleware.trust_proxies([\"10.0.0.0/8\"]); }}), see \"Trust your reverse proxy\" in the SimpleStats README."
         );
     }
 }

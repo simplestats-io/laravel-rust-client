@@ -1,6 +1,6 @@
 # Architecture
 
-Notes for contributors. Everything below was verified against the `laravel-rust` 0.1.2 source and, where marked "verified in test app", by running it in a Laravel for Rust application. The PHP client [laravel-client](https://github.com/simplestats-io/laravel-client) is the reference implementation; deviations from it are listed per section.
+Notes for contributors. Everything below was verified against the `laravel-rust` 0.1.2 source and, where marked "verified in test app", by running it in a Laravel Rust application. The PHP client [laravel-client](https://github.com/simplestats-io/laravel-client) is the reference implementation; deviations from it are listed per section.
 
 ## Module layout
 

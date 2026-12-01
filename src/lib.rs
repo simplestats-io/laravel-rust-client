@@ -1,4 +1,4 @@
-//! SimpleStats for Laravel for Rust: server-side analytics of visitors, registrations, logins,
+//! SimpleStats for Laravel Rust: server-side analytics of visitors, registrations, logins,
 //! payments and page views. See `ARCHITECTURE.md` for the module layout.
 
 pub mod api;

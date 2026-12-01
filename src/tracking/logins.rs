@@ -1,4 +1,4 @@
-//! Login tracking. Laravel for Rust has no login event: the visitor middleware detects session
+//! Login tracking. Laravel Rust has no login event: the visitor middleware detects session
 //! logins and calls [`track_session_login`]; token and API logins call [`track_login`].
 
 use laravel::db::{self, col};

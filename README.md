@@ -1,17 +1,17 @@
-# SimpleStats for Laravel for Rust
+# SimpleStats for Laravel Rust
 
 [![Crates.io](https://img.shields.io/crates/v/simplestats-laravel-rust-client.svg?style=flat-square)](https://crates.io/crates/simplestats-laravel-rust-client)
 [![Docs.rs](https://img.shields.io/docsrs/simplestats-laravel-rust-client?style=flat-square)](https://docs.rs/simplestats-laravel-rust-client)
 [![Tests](https://github.com/simplestats-io/laravel-rust-client/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/simplestats-io/laravel-rust-client/actions/workflows/tests.yml)
 [![License](https://img.shields.io/crates/l/simplestats-laravel-rust-client.svg?style=flat-square)](LICENSE)
 
-This is the official [Laravel for Rust](https://laravel.com/rust) client to send tracking data to [https://simplestats.io](https://simplestats.io).
+This is the official client for [Laravel Rust](https://laravel.com/rust) to send tracking data to [https://simplestats.io](https://simplestats.io).
 
 ## Introduction
 
 _**SimpleStats**_ is server-side **analytics for Laravel** that follows the whole funnel: from the first **visit**, through **registration**, to every **payment**, tied back to the [UTM](https://en.wikipedia.org/wiki/UTM_parameters) source or referrer that caused it. So you see not just traffic, but which **channels** actually drive **revenue**.
 
-This crate brings it to apps built on Laravel for Rust. It tracks the same data as our [PHP client](https://github.com/simplestats-io/laravel-client) and sends it to the same dashboard:
+This crate brings it to apps built on Laravel Rust. It tracks the same data as our [PHP client](https://github.com/simplestats-io/laravel-client) and sends it to the same dashboard:
 
 - **Visitors**, once per day, with UTM parameters, referrer, entry page, country and device.
 - **Registrations** and **logins**, linked to the channel the user came from.
@@ -25,14 +25,14 @@ Everything runs on your server: no JavaScript snippet, no cookies of its own, no
 
 ## Requirements
 
-- Laravel for Rust 0.1 (`laravel-rust` crate)
+- Laravel Rust 0.1 (`laravel-rust` crate)
 - Rust 1.99 or later
 - A queue connection other than `sync` for page views (see [Queue](#queue))
 - A SimpleStats project and its API token
 
 ## Installation
 
-Create a Laravel for Rust app if you don't have one yet:
+Create a Laravel Rust app if you don't have one yet:
 
 ```bash
 laravel new my-app --rust
@@ -77,7 +77,7 @@ SIMPLESTATS_API_TOKEN=your-project-token
 
 ### Trust your reverse proxy
 
-Skip this step if your app answers requests directly or runs on Laravel Cloud. Behind nginx (Forge, Ploi), Docker, a load balancer or any other reverse proxy, tell Laravel for Rust which proxy to trust in `src/app.rs`:
+Skip this step if your app answers requests directly or runs on Laravel Cloud. Behind nginx (Forge, Ploi), Docker, a load balancer or any other reverse proxy, tell Laravel Rust which proxy to trust in `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -86,7 +86,7 @@ Application::configure()
     })
 ```
 
-List the addresses or networks of your proxies (`"*"` trusts every proxy, only safe when your proxy replaces any `X-Forwarded-For` header the client sent). Without it, Laravel for Rust removes `X-Forwarded-For` from every request, so every visitor gets your proxy's IP address: visitors collapse into one, countries are wrong, and `SIMPLESTATS_BLOCKED_IPS` cannot tell them apart. In production the crate logs a warning (at most once an hour) when it tracks a visitor with a private IP address. `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` are read without this setting, like in the PHP client. See [Trusting proxies](https://laravel.com/rust/docs/middleware#trusting-proxies).
+List the addresses or networks of your proxies (`"*"` trusts every proxy, only safe when your proxy replaces any `X-Forwarded-For` header the client sent). Without it, Laravel Rust removes `X-Forwarded-For` from every request, so every visitor gets your proxy's IP address: visitors collapse into one, countries are wrong, and `SIMPLESTATS_BLOCKED_IPS` cannot tell them apart. In production the crate logs a warning (at most once an hour) when it tracks a visitor with a private IP address. `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` are read without this setting, like in the PHP client. See [Trusting proxies](https://laravel.com/rust/docs/middleware#trusting-proxies).
 
 That's it. From the next request on, visitors, page views, registrations and logins are tracked. Keep a queue worker running (see [Queue](#queue)) and check your setup with:
 
@@ -145,7 +145,7 @@ Only updates that change a column the condition depends on can track the user, s
 
 ## Tracking Payments
 
-Laravel for Rust has no Cashier, so there are no payment provider adapters. Implement the `TrackablePayment` trait on the model where you store your payments instead. That works with any provider: Stripe, Paddle, Mollie or your own invoicing.
+Laravel Rust has no Cashier, so there are no payment provider adapters. Implement the `TrackablePayment` trait on the model where you store your payments instead. That works with any provider: Stripe, Paddle, Mollie or your own invoicing.
 
 Register the payment model with the provider:
 
@@ -479,15 +479,15 @@ The crate tracks the same data as [laravel-client](https://github.com/simplestat
 
 - **Setup in code instead of a config file.** The user and payment models and the visitor resolver are registered on the service provider (`track_users::<User>()`, `track_payments::<Payment>()`, `resolve_visitor_properties(...)`). All other options are environment variables, including the lists (`SIMPLESTATS_EXCEPT`, `SIMPLESTATS_OWN_DOMAINS`, `SIMPLESTATS_BLOCKED_IPS`, `SIMPLESTATS_MIDDLEWARE_GROUPS`, `SIMPLESTATS_TRACKING_STORAGE`).
 - **Traits instead of contracts.** There are no separate `...WithCondition` contracts: conditions are the `passes_tracking_condition` and `tracking_condition_changed` methods. User properties come from `TrackablePerson::tracking_properties`.
-- **No payment provider adapters.** There is no Cashier for Laravel for Rust, so payments always go through `TrackablePayment`. A payment whose `tracking_person` fails is tracked without attribution instead of failing the save.
-- **Logins.** Laravel for Rust has no login event: session logins are detected by a middleware in the `web` group, token logins need `simplestats::track_login(&user)`.
+- **No payment provider adapters.** There is no Cashier for Laravel Rust, so payments always go through `TrackablePayment`. A payment whose `tracking_person` fails is tracked without attribution instead of failing the save.
+- **Logins.** Laravel Rust has no login event: session logins are detected by a middleware in the `web` group, token logins need `simplestats::track_login(&user)`.
 - **Sessionless requests.** With the `session` tracking storage, requests without a session (the `api` group) are not tracked. The PHP client counts each of them as a new visitor; use the `cache` storage for API-only setups.
 - **Transactions.** Tracking inside a database transaction waits for the commit and never makes the transaction fail; a failing queue push or event listener is reported.
 - **Pages behind a login are counted as page views** unless you add them to `except`.
 - **Page views** are collected by each server process and sent once a minute, no queue worker buffer is involved. Only the `sync` driver turns them off. With several server processes, a visitor may get a few more views than the daily cap.
 - **Bot detection** is a heuristic by default, the Matomo-grade detector is the optional `bot-detection` feature (see above). User agents longer than 1024 bytes always count as bots.
 - **Days and times are UTC.** A visitor's day starts at midnight UTC.
-- **Proxies.** `X-Forwarded-For` only counts through the trusted proxies of Laravel for Rust (see [Trust your reverse proxy](#trust-your-reverse-proxy)), the PHP client reads it from any request. `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` work as in PHP.
+- **Proxies.** `X-Forwarded-For` only counts through the trusted proxies of Laravel Rust (see [Trust your reverse proxy](#trust-your-reverse-proxy)), the PHP client reads it from any request. `CF-Connecting-IP`, `True-Client-IP` and `X-Real-IP` work as in PHP.
 - **Blocked IP ranges** also work for IPv6.
 - **The status command** has no payments and no queue worker line.
 
@@ -497,7 +497,7 @@ The crate runs on your server, not in your visitors' browser. It sets no cookies
 
 ## Documentation
 
-- [Laravel for Rust analytics with SimpleStats](https://simplestats.io/laravel-rust-analytics)
+- [Laravel Rust analytics with SimpleStats](https://simplestats.io/laravel-rust-analytics)
 - [SimpleStats documentation](https://simplestats.io/docs)
 - [API reference on docs.rs](https://docs.rs/simplestats-laravel-rust-client)
 
