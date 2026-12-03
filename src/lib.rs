@@ -5,6 +5,7 @@ pub mod api;
 mod commands;
 pub mod config;
 pub mod jobs;
+mod limits;
 mod middleware;
 mod page_views;
 mod provider;

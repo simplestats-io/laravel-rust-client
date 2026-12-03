@@ -267,6 +267,49 @@ async fn reads_the_entry_page_from_a_forwarded_page(app: Application) {
     assert_eq!(only_visitor(&queue)["page_entry"], "/pricing");
 }
 
+/// Four bytes per character, encoded for the query.
+fn long_value(characters: usize) -> String {
+    "%F0%9F%98%80".repeat(characters)
+}
+
+#[laravel::test(app = session_app)]
+async fn caps_long_values_from_the_query(app: Application) {
+    let queue = queue::fake().only::<SendApiRequest>();
+    let value = long_value(300);
+    let query = [
+        "utm_source",
+        "utm_medium",
+        "utm_campaign",
+        "utm_term",
+        "utm_content",
+        "page",
+    ]
+    .map(|name| match name {
+        "page" => format!("page=/{value}"),
+        _ => format!("{name}={value}"),
+    })
+    .join("&");
+    let referer = format!("https://{}.example/", "a".repeat(5000));
+
+    visit(&app, &format!("/test?{query}&document_referer={referer}"), &[])
+        .await
+        .assert_ok();
+
+    let payload = only_visitor(&queue);
+    for field in [
+        "track_source",
+        "track_medium",
+        "track_campaign",
+        "track_term",
+        "track_content",
+        "page_entry",
+        "track_referer",
+    ] {
+        let length = payload[field].as_str().map_or(0, str::len);
+        assert!((1..=255).contains(&length), "{field}: {length}");
+    }
+}
+
 #[laravel::test(app = cache_app)]
 async fn ignores_a_pagination_page_parameter(app: Application) {
     for (index, query) in ["page=2", "page%5Bnumber%5D=2&page%5Bsize%5D=10"]

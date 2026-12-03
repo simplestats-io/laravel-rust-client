@@ -102,7 +102,11 @@ pub(crate) fn is_blocked(ip: &str, blocked: &[String]) -> bool {
 
     blocked.iter().any(|entry| match entry.split_once('/') {
         Some((subnet, bits)) => parsed.is_some_and(|ip| in_range(ip, subnet, bits)),
-        None => entry == ip,
+        // Compared parsed, so `2001:DB8::1` blocks `2001:db8::1`.
+        None => match (parse(entry.trim()), parsed) {
+            (Some(entry), Some(ip)) => entry == ip,
+            _ => entry == ip,
+        },
     })
 }
 
@@ -244,5 +248,19 @@ mod tests {
         assert!(!is_blocked("192.0.2.2", &blocked));
         assert!(!is_blocked("11.0.0.1", &blocked));
         assert!(is_blocked("1.2.3.4", &["0.0.0.0/0".to_owned()]));
+    }
+
+    #[test]
+    fn compares_listed_addresses_parsed() {
+        let blocked = vec![
+            "2001:DB8::1".to_owned(),
+            "2001:0db8:0:0:0:0:0:2".to_owned(),
+            "::ffff:192.0.2.9".to_owned(),
+        ];
+
+        assert!(is_blocked("2001:db8::1", &blocked));
+        assert!(is_blocked("2001:db8::2", &blocked));
+        assert!(is_blocked("192.0.2.9", &blocked));
+        assert!(!is_blocked("2001:db8::3", &blocked));
     }
 }

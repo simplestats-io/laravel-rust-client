@@ -48,10 +48,17 @@ where
         return;
     }
 
-    let properties: Map<String, Value> = properties
-        .into_iter()
-        .map(|(name, value)| (name.into(), value.into()))
-        .collect();
+    let properties = crate::limits::cap_properties(
+        properties
+            .into_iter()
+            .map(|(name, value)| (name.into(), value.into()))
+            .collect(),
+    );
+
+    // The API requires at least one property.
+    if properties.is_empty() {
+        return;
+    }
 
     if let Person::Visitor(hash) = &person {
         visit::store_properties(hash, properties.clone()).await;

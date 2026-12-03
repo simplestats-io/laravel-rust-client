@@ -70,7 +70,8 @@ pub async fn store_properties(visitor_hash: &str, properties: Map<String, Value>
         return;
     };
 
-    stored.data.properties.get_or_insert_with(Map::new).extend(properties);
+    let known = stored.data.properties.take().unwrap_or_default();
+    stored.data.properties = Some(crate::limits::merge_properties(properties, known));
 
     storage.put(visitor_hash, &stored).await;
 }

@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use self::beacon::BeaconContext;
 use crate::config::Config;
+use crate::limits;
 use crate::rules::{host, page_path, page_view, visitor_hash};
 use crate::visit::{self, Storage, Stored, TrackingData};
 
@@ -283,7 +284,7 @@ impl Tracking<'_> {
     /// counted through them either.
     fn in_except(&self, page: Option<&str>) -> bool {
         let request_path = match_path(&self.info.path);
-        let page_path = page.map(|page| match_path(page.split(['#', '?']).next().unwrap_or_default()));
+        let page_path = page.map(|page| match_path(without_query(page)));
 
         self.config.except.iter().any(|pattern| {
             let pattern = if pattern == "/" {
@@ -343,14 +344,14 @@ impl Tracking<'_> {
         let data = TrackingData {
             ip: Some(self.ip.to_owned()),
             user_agent: self.user_agent.map(php_urlencode),
-            referer: self.referer(),
-            source: code("source"),
-            medium: code("medium"),
-            campaign: code("campaign"),
-            term: code("term"),
-            content: code("content"),
-            page: self.info.page(self.beacon),
-            properties: Some(properties),
+            referer: self.referer().map(limits::cap),
+            source: code("source").map(limits::cap),
+            medium: code("medium").map(limits::cap),
+            campaign: code("campaign").map(limits::cap),
+            term: code("term").map(limits::cap),
+            content: code("content").map(limits::cap),
+            page: self.info.page(self.beacon).map(limits::cap),
+            properties: Some(limits::cap_properties(properties)),
         };
 
         let stored = Stored {
@@ -378,7 +379,7 @@ impl Tracking<'_> {
             return;
         }
 
-        let Some(page) = page_path::normalize(self.info.page(self.beacon).as_deref()) else {
+        let Some(page) = view_page(self.info.page(self.beacon).as_deref()) else {
             return;
         };
 
@@ -443,6 +444,16 @@ async fn is_bot(user_agent: Option<&str>) -> bool {
 
     #[cfg(not(feature = "bot-detection"))]
     crate::rules::bot::is_bot(user_agent)
+}
+
+/// A forwarded page may carry a query or fragment, which must not decide the extension check or
+/// the `except` match.
+fn view_page(page: Option<&str>) -> Option<String> {
+    page_path::normalize(page.map(without_query))
+}
+
+fn without_query(page: &str) -> &str {
+    page.split(['?', '#']).next().unwrap_or_default()
 }
 
 /// A path the way Laravel's `Request::is()` compares it: decoded, without outer slashes, `/`
@@ -530,6 +541,13 @@ mod tests {
             info.header("user-agent").as_deref(),
             Some("Mozilla/5.0 (Linux; Android 13; Gr\u{fffd}t)")
         );
+    }
+
+    #[test]
+    fn judges_forwarded_pages_without_query_and_fragment() {
+        assert_eq!(view_page(Some("/pricing?file=report.pdf")).as_deref(), Some("/pricing"));
+        assert_eq!(view_page(Some("/docs/#install")).as_deref(), Some("/docs"));
+        assert_eq!(view_page(Some("/report.pdf?download=1")), None);
     }
 
     #[test]

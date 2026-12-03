@@ -1,6 +1,6 @@
 [package]
 name = "simplestats-laravel-rust-client"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Server-side SimpleStats analytics for Laravel Rust: visitors, registrations, logins, payments and page views"
@@ -22,7 +22,7 @@ laravel-rust = { version = "0.1", default-features = false, features = ["databas
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-tokio = { version = "1", features = ["rt"] }
+tokio = { version = "1", features = ["rt", "sync"] }
 tracing = "0.1"
 ua-detector = { version = "0.4", optional = true }
 percent-encoding = "2"

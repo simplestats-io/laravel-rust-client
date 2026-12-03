@@ -39,6 +39,11 @@ impl TrackablePerson for User {
     }
 
     async fn tracking_properties(&self) -> laravel::Result<Map<String, Value>> {
+        assert!(
+            !self.email.starts_with("panics"),
+            "the application's trait method panicked"
+        );
+
         if self.email.starts_with("broken") {
             return Err(laravel::Error::msg("resolver failed"));
         }
@@ -145,6 +150,8 @@ fn routes(routing: &mut Routing, _: &AppConfig) {
         route.get("/register-failing", register_failing);
         route.get("/failing", failing);
         route.get("/login", login);
+        route.get("/order-rolled-back", order_rolled_back);
+        route.get("/order-committed", order_committed);
     });
 }
 
@@ -152,6 +159,33 @@ fn routes(routing: &mut Routing, _: &AppConfig) {
 pub async fn login(session: Session) -> &'static str {
     let user = user("taylor@laravel.com", true).await;
     session.put("_auth", json!({ "web": { "id": user.id } }));
+
+    "ok"
+}
+
+async fn ship_order(rolled_back: bool) {
+    let user = User::find_or_fail(1).await.unwrap();
+
+    let _ = laravel::db::transaction(async |_| {
+        track_custom_event("order-1", "order_shipped", &user).await;
+
+        if rolled_back {
+            return Err(laravel::Error::msg("rolled back"));
+        }
+
+        Ok(())
+    })
+    .await;
+}
+
+pub async fn order_rolled_back() -> &'static str {
+    ship_order(true).await;
+
+    "ok"
+}
+
+pub async fn order_committed() -> &'static str {
+    ship_order(false).await;
 
     "ok"
 }
@@ -597,6 +631,90 @@ async fn sends_nothing_for_a_rolled_back_transaction(app: Application) {
 
     assert!(result.is_err());
     assert!(sent(&queue, Endpoint::CustomEvent).is_empty());
+}
+
+/// The visitor of an event tracked inside a transaction is queued by a task of its own.
+async fn wait_for_visitor(queue: &QueueFake) {
+    for _ in 0..1000 {
+        if sent_endpoints(queue).contains(&Endpoint::Visitor) {
+            return;
+        }
+
+        tokio::task::yield_now().await;
+    }
+}
+
+#[laravel::test(app = create_app_with_routes)]
+async fn keeps_the_visitor_of_an_event_whose_transaction_rolled_back(app: Application) {
+    app.scope(async || user("taylor@laravel.com", true).await).await;
+    let queue = queue::fake();
+
+    visit(&app, "/order-rolled-back").await;
+    wait_for_visitor(&queue).await;
+
+    assert_eq!(sent_endpoints(&queue), [Endpoint::Visitor]);
+}
+
+#[laravel::test(app = create_app_with_routes)]
+async fn queues_the_visitor_before_an_event_of_a_committed_transaction(app: Application) {
+    app.scope(async || user("taylor@laravel.com", true).await).await;
+    let queue = queue::fake();
+
+    visit(&app, "/order-committed").await;
+
+    assert_eq!(sent_endpoints(&queue), [Endpoint::Visitor, Endpoint::CustomEvent]);
+}
+
+#[laravel::test(app = create_app)]
+async fn never_unwinds_a_panic_of_the_application_into_its_create(app: Application) {
+    let queue = queue::fake();
+
+    let created = app
+        .scope(async || {
+            create!(User {
+                email: "panics@laravel.com",
+                verified: true
+            })
+            .await
+        })
+        .await;
+
+    assert!(created.is_ok(), "{created:?}");
+    assert!(sent(&queue, Endpoint::User).is_empty());
+}
+
+#[laravel::test(app = create_app)]
+async fn sends_no_empty_custom_properties(app: Application) {
+    let queue = queue::fake();
+
+    let user = app.scope(async || user("taylor@laravel.com", true).await).await;
+    app.scope(async || {
+        track_custom_properties(Vec::<(String, Value)>::new(), &user).await;
+        track_custom_properties([("nested", json!({ "plan": "pro" }))], &user).await;
+    })
+    .await;
+
+    assert!(sent(&queue, Endpoint::CustomProperties).is_empty());
+}
+
+#[laravel::test(app = create_app)]
+async fn caps_custom_properties_to_what_the_api_accepts(app: Application) {
+    let queue = queue::fake();
+
+    let user = app.scope(async || user("taylor@laravel.com", true).await).await;
+    app.scope(async || {
+        track_custom_properties(
+            (0..80).map(|index| (format!("p{index:02}"), json!("x".repeat(500)))),
+            &user,
+        )
+        .await;
+    })
+    .await;
+
+    let properties = sent(&queue, Endpoint::CustomProperties)[0]["properties"].clone();
+    let properties = properties.as_object().unwrap();
+    assert_eq!(properties.len(), 50);
+    assert!(properties.values().all(|value| value.as_str().unwrap().len() == 252));
 }
 
 #[laravel::test(app = create_app_with_routes)]

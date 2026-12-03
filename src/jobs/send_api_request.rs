@@ -45,7 +45,7 @@ impl SendApiRequest {
         // payload), so retrying can't help and would pile requests up until they drain with a
         // stale timestamp. 429 is temporary and stays on the backoff path...
         if status.is_some_and(|status| (400..500).contains(&status) && status != 429) {
-            log_final_failure(self.endpoint, status);
+            log_rejection(self.endpoint, status);
             attempt.delete();
             return;
         }
@@ -74,6 +74,10 @@ fn backoff(attempt: u32) -> ZonedDateTimeArithmetic {
 
 fn log_final_failure(endpoint: Endpoint, status: Option<u16>) {
     tracing::warn!(route = %endpoint, status, "SimpleStats API request failed after all retries.");
+}
+
+fn log_rejection(endpoint: Endpoint, status: Option<u16>) {
+    tracing::warn!(route = %endpoint, status, "SimpleStats API rejected the request, it is not retried.");
 }
 
 fn log_error(endpoint: Endpoint, response: &client::Response, attempt: u32) {

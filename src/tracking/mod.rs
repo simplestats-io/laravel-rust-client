@@ -15,8 +15,11 @@ pub mod properties;
 pub mod users;
 
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 
 use laravel::container::{Inject, Registrar};
 use laravel::db::Value as DbValue;
@@ -25,6 +28,7 @@ use laravel::model::Model;
 use laravel::session::Session;
 use laravel::time::{Timestamp, tz::TimeZone};
 use serde_json::{Map, Value};
+use tokio::sync::oneshot;
 
 use crate::api::{self, Endpoint};
 use crate::config::Config;
@@ -152,6 +156,34 @@ where
     }
 }
 
+/// Runs tracking work that calls the application's trait methods from a model listener or the
+/// middleware. A panic in them is reported and gives `None`, instead of unwinding into the
+/// application's `create!`/`update!` (or failing its transaction or request).
+pub(crate) async fn catch_panic<T>(work: impl Future<Output = T>) -> Option<T> {
+    let mut work = std::pin::pin!(work);
+
+    let caught = std::future::poll_fn(|context| {
+        match std::panic::catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(context))) {
+            Ok(Poll::Ready(output)) => Poll::Ready(Ok(output)),
+            Ok(Poll::Pending) => Poll::Pending,
+            Err(panic) => Poll::Ready(Err(panic)),
+        }
+    })
+    .await;
+
+    caught
+        .map_err(|panic| {
+            let message = panic
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("it panicked");
+
+            laravel::report(laravel::Error::msg(format!("SimpleStats tracking panicked: {message}")));
+        })
+        .ok()
+}
+
 pub(crate) fn session_user() -> Option<Value> {
     laravel::context::get_hidden(SESSION_USER_KEY)
 }
@@ -203,6 +235,25 @@ fn column<M: Model>(model: &M, name: &str) -> Option<Value> {
     })
 }
 
+/// Every built-in key type gives a usable key, but an overridden `tracking_key` may return null
+/// or an empty string, which the API would reject with every event. Reported instead of sent.
+pub(crate) fn has_usable_key<M: Model>(key: &Value) -> bool {
+    let usable = match key {
+        Value::Number(_) => true,
+        Value::String(text) => !text.is_empty(),
+        _ => false,
+    };
+
+    if !usable {
+        laravel::report(laravel::Error::msg(format!(
+            "SimpleStats skipped a {} without a usable tracking_key ({key}).",
+            M::META.name
+        )));
+    }
+
+    usable
+}
+
 /// A whole amount as an integer (`1999`), anything else as a float.
 pub(crate) fn amount(value: f64) -> Value {
     #[allow(clippy::cast_possible_truncation)]
@@ -223,8 +274,8 @@ pub(crate) async fn send<E: Send + Sync + 'static>(endpoint: Endpoint, payload: 
         return;
     }
 
-    flush_pending_visitor().await;
-    queue(endpoint, payload, event).await;
+    let visitor_queued = queue_pending_visitor().await;
+    queue(endpoint, payload, event, visitor_queued).await;
 }
 
 /// Queues the current request's visitor (and dispatches `VisitorTracked`) unless that happened
@@ -234,19 +285,75 @@ pub(crate) async fn flush_pending_visitor() {
         return;
     }
 
-    if let Some(payload) = crate::visit::take_pending_visitor() {
-        let event = events::VisitorTracked {
-            payload: payload.clone(),
-        };
-        queue(Endpoint::Visitor, payload, event).await;
+    // Nobody waits for it: this runs after the response, where nothing is queued behind it.
+    let _ = queue_pending_visitor().await;
+}
+
+/// Inside a transaction the visitor is queued right away in a task of its own: the storage
+/// already counts it as tracked for the day, so a rollback of the event's transaction must not
+/// take it along. The returned receiver resolves once it is queued, so the event can wait for
+/// it after the commit and still reach the API after its visitor. The request itself never
+/// waits for it, the push may need the database the open transaction holds (SQLite).
+async fn queue_pending_visitor() -> Option<oneshot::Receiver<()>> {
+    let payload = crate::visit::take_pending_visitor()?;
+
+    if in_transaction().await {
+        let (queued, receiver) = oneshot::channel();
+        let background = payload.clone();
+        let started = laravel::task::background(async move {
+            queue_visitor(background).await;
+            let _ = queued.send(());
+            Ok(())
+        });
+
+        if started.is_ok() {
+            return Some(receiver);
+        }
     }
+
+    // Also when shutting down, where no task can start anymore: the visitor then follows the
+    // transaction after all.
+    queue_visitor(payload).await;
+    None
+}
+
+async fn queue_visitor(payload: Value) {
+    let event = events::VisitorTracked {
+        payload: payload.clone(),
+    };
+
+    queue(Endpoint::Visitor, payload, event, None).await;
+}
+
+/// Whether the caller runs inside a database transaction: work registered for after the commit
+/// runs right away otherwise.
+async fn in_transaction() -> bool {
+    let ran = Arc::new(AtomicBool::new(false));
+    let probe = Arc::clone(&ran);
+
+    let registered = laravel::db::after_commit(move || async move {
+        probe.store(true, Ordering::Relaxed);
+        Ok(())
+    })
+    .await;
+
+    registered.is_err() || !ran.load(Ordering::Relaxed)
 }
 
 /// Inside a database transaction the event and the push wait for the commit. They run as our own
 /// after-commit work that reports its errors, so a failing listener of the application or a
 /// failing push never turns its committed transaction into an `AfterCommitError`.
-async fn queue<E: Send + Sync + 'static>(endpoint: Endpoint, payload: Value, event: E) {
+async fn queue<E: Send + Sync + 'static>(
+    endpoint: Endpoint,
+    payload: Value,
+    event: E,
+    visitor_queued: Option<oneshot::Receiver<()>>,
+) {
     let work = move || async move {
+        if let Some(visitor_queued) = visitor_queued {
+            let _ = visitor_queued.await;
+        }
+
         if let Err(error) = laravel::event::dispatch(event).await {
             laravel::report(error);
         }

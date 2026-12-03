@@ -7,7 +7,7 @@ use std::sync::Arc;
 use laravel::http::HeaderMap;
 use serde_json::{Map, Value};
 
-use super::{Registry, VisitorResolver};
+use super::{Registry, VisitorResolver, catch_panic};
 
 /// Resolves custom properties for a visitor at the moment it is first tracked, such as an A/B
 /// test variant from a cookie. They are sent with the visitor and inherited by a registration
@@ -49,11 +49,12 @@ pub async fn resolve_visitor_properties(request_headers: &HeaderMap) -> Map<Stri
         return Map::new();
     };
 
-    match resolve(request_headers.clone()).await {
-        Ok(properties) => properties,
-        Err(error) => {
+    match catch_panic(resolve(request_headers.clone())).await {
+        Some(Ok(properties)) => properties,
+        Some(Err(error)) => {
             laravel::report(error);
             Map::new()
         }
+        None => Map::new(),
     }
 }

@@ -13,6 +13,13 @@ const SUPPORTED_TYPES: [&str; 1] = ["referer"];
 
 const MAX_TTL: i64 = 604_800;
 
+/// The longest valid host name. Anything longer is no real referer, so it costs no lookup.
+const MAX_HOST_LENGTH: usize = 253;
+
+/// Hints cover registrable domains and a few subdomain levels, never more than this many labels.
+/// Bounds the lookups per request, since the referer host comes from the visitor.
+const MAX_LABELS: usize = 10;
+
 /// Stores every valid hint of the response's `skip` list.
 pub(crate) async fn remember(rules: Option<&Value>) {
     let Some(Value::Array(rules)) = rules else {
@@ -29,18 +36,24 @@ pub(crate) async fn remember(rules: Option<&Value>) {
 }
 
 /// Whether a hint covers `value`. A referer also matches a hint for one of its parent domains.
+/// All candidates are read with one cache call.
 pub(crate) async fn should_skip(kind: &str, value: Option<&str>) -> bool {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
+    let Some(value) = value.filter(|value| !value.is_empty() && value.len() <= MAX_HOST_LENGTH) else {
         return false;
     };
 
-    for candidate in candidates(kind, &value.to_lowercase()) {
-        if laravel::cache::has(&key(kind, &candidate)).await.unwrap_or(false) {
-            return true;
-        }
+    let keys: Vec<String> = candidates(kind, &value.to_lowercase())
+        .iter()
+        .map(|candidate| key(kind, candidate))
+        .collect();
+
+    if keys.is_empty() {
+        return false;
     }
 
-    false
+    laravel::cache::many::<bool>(&keys)
+        .await
+        .is_ok_and(|values| values.into_iter().any(|value| value.is_some()))
 }
 
 fn parse(rule: &Value) -> Option<(&str, &str, i64)> {
@@ -62,6 +75,7 @@ fn candidates(kind: &str, value: &str) -> Vec<String> {
     }
 
     let labels: Vec<&str> = value.split('.').collect();
+    let labels = &labels[labels.len().saturating_sub(MAX_LABELS)..];
 
     (0..labels.len().saturating_sub(1))
         .map(|start| labels[start..].join("."))
@@ -86,6 +100,15 @@ mod tests {
             ["a.shop.spam.example", "shop.spam.example", "spam.example"]
         );
         assert_eq!(candidates("referer", "localhost"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn bounds_the_candidates_of_hosts_with_many_labels() {
+        let host = format!("{}spam.example", "a.".repeat(5000));
+        let candidates = candidates("referer", &host);
+
+        assert_eq!(candidates.len(), MAX_LABELS - 1);
+        assert_eq!(candidates.last().map(String::as_str), Some("spam.example"));
     }
 
     #[test]

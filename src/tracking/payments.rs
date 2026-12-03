@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use super::events::PaymentTracked;
-use super::{Person, amount, format_time, model_created_at, model_key, now, send};
+use super::{Person, amount, catch_panic, format_time, has_usable_key, model_created_at, model_key, now, send};
 use crate::api::Endpoint;
 use crate::rules::subscription_interval::SubscriptionInterval;
 
@@ -87,28 +87,41 @@ pub(crate) fn register<P: TrackablePayment>(app: &mut Registrar) {
     app.events().listen(payment_updated::<P>);
 }
 
-// Listener errors fail the `create!` of the host app, so these never return one...
+// Listener errors and panics fail the `create!` of the host app, so these never return or
+// unwind with one...
 async fn payment_created<P: TrackablePayment>(event: Event<Created<P>>) {
-    if event.model.passes_tracking_condition() {
-        track_payment(&event.model).await;
-    }
+    catch_panic(async {
+        if event.model.passes_tracking_condition() {
+            track_payment(&event.model).await;
+        }
+    })
+    .await;
 }
 
 async fn payment_updated<P: TrackablePayment>(event: Event<Updated<P>>) {
     let payment = &event.model;
 
-    if payment.tracking_condition_changed(&event.changes) && payment.passes_tracking_condition() {
-        track_payment(payment).await;
-    }
+    catch_panic(async {
+        if payment.tracking_condition_changed(&event.changes) && payment.passes_tracking_condition() {
+            track_payment(payment).await;
+        }
+    })
+    .await;
 }
 
 /// Tracks `payment` (laravel-client `trackPayment`). Payments are never dropped client-side, also
 /// not for a visitor the middleware never tracked.
 pub async fn track_payment<P: TrackablePayment>(payment: &P) {
+    let id = payment.tracking_key();
+
+    if !has_usable_key::<P>(&id) {
+        return;
+    }
+
     let subscription = payment.tracking_subscription().unwrap_or_default();
 
     let mut payload = Map::new();
-    payload.insert("id".to_owned(), payment.tracking_key());
+    payload.insert("id".to_owned(), id);
     payload.insert("gross".to_owned(), amount(payment.tracking_gross()));
     payload.insert("net".to_owned(), amount(payment.tracking_net()));
     payload.insert("currency".to_owned(), Value::from(payment.tracking_currency()));

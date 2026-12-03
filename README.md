@@ -238,7 +238,7 @@ Track any event of a user or visitor. The id makes the event unique, so a retry 
 simplestats::track_custom_event(order.id.to_string(), "order_shipped", &user).await;
 ```
 
-Attach custom properties to a user or visitor. Each name keeps one current value per person, values should be scalars:
+Attach custom properties to a user or visitor. Each name keeps one current value per person, values should be scalars (nested values and `null` are dropped, names and texts are cut to 252 characters, at most 50 properties per call are sent):
 
 ```rust
 simplestats::track_custom_properties([("plan", "pro")], &user).await;
@@ -290,7 +290,7 @@ providers.add(
 );
 ```
 
-A failing resolver never breaks your app: the error is reported and the visitor or user is tracked without the properties.
+A failing resolver never breaks your app: the error is reported and the visitor or user is tracked without the properties. The same holds for a panic in your `TrackablePerson` / `TrackablePayment` methods or the resolver: it is reported instead of unwinding into your `create!`, `update!` or request (with `panic = "abort"` nothing can catch it).
 
 ### Listening to Tracked Data
 
@@ -404,7 +404,7 @@ The referer is no tracking code: it comes from the `Referer` header (or a forwar
 
 ## Queue
 
-All API calls run as queued jobs, so no request waits for the SimpleStats API, and failed calls are retried. The visitor and a session login are pushed to the queue after the response is sent (graceful shutdown waits for them). Tracking called inside a database transaction waits for its commit and never fails the transaction: errors of the queue push or of your listeners on the `...Tracked` events are reported instead. Keep a queue worker running, like for any other job of your app:
+All API calls run as queued jobs, so no request waits for the SimpleStats API, and failed calls are retried. The visitor and a session login are pushed to the queue after the response is sent (graceful shutdown waits for them). Tracking called inside a database transaction waits for its commit and never fails the transaction: errors of the queue push or of your listeners on the `...Tracked` events are reported instead. The visitor of the request is queued right away, so a rollback only drops the event, not its visitor. Keep a queue worker running, like for any other job of your app:
 
 ```bash
 laravel queue:work
@@ -450,7 +450,7 @@ Pick a path that looks like a regular asset: paths containing "track", "stats", 
 
 ## Tracking Storage
 
-A visitor is tracked once per day. Its attribution (UTMs, referer, entry page, visitor properties) is kept for the rest of the day, so a registration or payment later in the visit is linked to the channel it came from. By default it lives in the visitor's session. For stateless setups without a session cookie, set `SIMPLESTATS_TRACKING_STORAGE=cache` and `SIMPLESTATS_MIDDLEWARE_GROUPS=api` (or `web,api`). With `session` storage, requests without a session (every request in the `api` group) are not tracked at all, otherwise each of them would count as a new visitor. The cache storage, skip hints and the page view pause use your app's default cache store; use a shared store (database, redis) when web server and queue worker run as separate processes.
+A visitor is tracked once per day. Its attribution (UTMs, referer, entry page, visitor properties) is kept for the rest of the day (each value cut to 255 bytes, so a crafted link cannot outgrow the default cookie session), so a registration or payment later in the visit is linked to the channel it came from. By default it lives in the visitor's session. For stateless setups without a session cookie, set `SIMPLESTATS_TRACKING_STORAGE=cache` and `SIMPLESTATS_MIDDLEWARE_GROUPS=api` (or `web,api`). With `session` storage, requests without a session (every request in the `api` group) are not tracked at all, otherwise each of them would count as a new visitor. The cache storage, skip hints and the page view pause use your app's default cache store; use a shared store (database, redis) when web server and queue worker run as separate processes.
 
 ## Bot Detection
 
@@ -482,7 +482,7 @@ The crate tracks the same data as [laravel-client](https://github.com/simplestat
 - **No payment provider adapters.** There is no Cashier for Laravel Rust, so payments always go through `TrackablePayment`. A payment whose `tracking_person` fails is tracked without attribution instead of failing the save.
 - **Logins.** Laravel Rust has no login event: session logins are detected by a middleware in the `web` group, token logins need `simplestats::track_login(&user)`.
 - **Sessionless requests.** With the `session` tracking storage, requests without a session (the `api` group) are not tracked. The PHP client counts each of them as a new visitor; use the `cache` storage for API-only setups.
-- **Transactions.** Tracking inside a database transaction waits for the commit and never makes the transaction fail; a failing queue push or event listener is reported.
+- **Transactions.** Tracking inside a database transaction waits for the commit and never makes the transaction fail; a failing queue push or event listener is reported. The visitor of the request is queued right away, outside the transaction.
 - **Pages behind a login are counted as page views** unless you add them to `except`.
 - **Page views** are collected by each server process and sent once a minute, no queue worker buffer is involved. Only the `sync` driver turns them off. With several server processes, a visitor may get a few more views than the daily cap.
 - **Bot detection** is a heuristic by default, the Matomo-grade detector is the optional `bot-detection` feature (see above). User agents longer than 1024 bytes always count as bots.

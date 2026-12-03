@@ -5,7 +5,7 @@ use laravel::db::{self, col};
 use serde_json::Value;
 
 use super::events::LoginTracked;
-use super::{BoxFuture, Registry, TrackablePerson, format_time, now, send};
+use super::{BoxFuture, Registry, TrackablePerson, catch_panic, format_time, now, send};
 use crate::api::Endpoint;
 use crate::visit;
 
@@ -39,11 +39,14 @@ pub async fn track_session_login(user_id: &str) {
 
 pub(crate) fn session_login<U: TrackablePerson>(user_id: String) -> BoxFuture<()> {
     Box::pin(async move {
-        match find::<U>(&user_id).await {
-            Ok(Some(user)) if user.passes_tracking_condition() => track_login(&user).await,
-            Ok(_) => {}
-            Err(error) => laravel::report(error),
-        }
+        catch_panic(async {
+            match find::<U>(&user_id).await {
+                Ok(Some(user)) if user.passes_tracking_condition() => track_login(&user).await,
+                Ok(_) => {}
+                Err(error) => laravel::report(error),
+            }
+        })
+        .await;
     })
 }
 

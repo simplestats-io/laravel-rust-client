@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 use serde_json::{Map, Value};
 
 use super::events::UserTracked;
-use super::{format_time, model_created_at, model_key, now, send, session_user};
+use super::{catch_panic, format_time, has_usable_key, model_created_at, model_key, now, send, session_user};
 use crate::api::Endpoint;
 use crate::visit;
 
@@ -70,44 +70,57 @@ pub(crate) fn register<U: TrackablePerson>(app: &mut Registrar) {
     app.events().listen(user_updated::<U>);
 }
 
-// Listener errors fail the `create!` of the host app, so these never return one...
+// Listener errors and panics fail the `create!` of the host app, so these never return or
+// unwind with one...
 async fn user_created<U: TrackablePerson>(event: Event<Created<U>>) {
-    if event.model.passes_tracking_condition() {
-        track_user(&event.model, false).await;
-    }
+    catch_panic(async {
+        if event.model.passes_tracking_condition() {
+            track_user(&event.model, false).await;
+        }
+    })
+    .await;
 }
 
 async fn user_updated<U: TrackablePerson>(event: Event<Updated<U>>) {
     let user = &event.model;
 
-    if user.tracking_condition_changed(&event.changes) && user.passes_tracking_condition() {
-        // The condition passed within the user's own session (e.g. the verification link opened
-        // while logged in): its login was skipped while the condition failed, so count one now.
-        // When it passed before the login (an SSO user created verified), the login itself is
-        // tracked, so adding one here would count it twice.
-        let add_login = session_user().is_some_and(|id| id == model_key(user));
+    catch_panic(async {
+        if user.tracking_condition_changed(&event.changes) && user.passes_tracking_condition() {
+            // The condition passed within the user's own session (e.g. the verification link
+            // opened while logged in): its login was skipped while the condition failed, so count
+            // one now. When it passed before the login (an SSO user created verified), the login
+            // itself is tracked, so adding one here would count it twice.
+            let add_login = session_user().is_some_and(|id| id == model_key(user));
 
-        track_user(user, add_login).await;
-    }
+            track_user(user, add_login).await;
+        }
+    })
+    .await;
 }
 
 /// Tracks the registration of `user` (laravel-client `trackUser`), attributed to the visitor of
 /// the current request.
 pub async fn track_user<U: TrackablePerson>(user: &U, add_login: bool) {
+    let id = user.tracking_key();
+
+    if !has_usable_key::<U>(&id) {
+        return;
+    }
+
     let visitor_hash = visit::current_visitor_hash();
     let tracking_data = match &visitor_hash {
         Some(hash) => visit::tracking_data(hash).await.unwrap_or_default(),
         None => visit::TrackingData::default(),
     };
 
-    let mut properties = tracking_data.properties.unwrap_or_default();
-    match user.tracking_properties().await {
-        Ok(resolved) => properties.extend(resolved),
-        Err(error) => laravel::report(error),
-    }
+    let own = user.tracking_properties().await.unwrap_or_else(|error| {
+        laravel::report(error);
+        Map::new()
+    });
+    let properties = crate::limits::merge_properties(own, tracking_data.properties.unwrap_or_default());
 
     let payload = serde_json::json!({
-        "id": user.tracking_key(),
+        "id": id,
         "ip": tracking_data.ip,
         "user_agent": tracking_data.user_agent,
         "track_referer": tracking_data.referer,
