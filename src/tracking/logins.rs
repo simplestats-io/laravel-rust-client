@@ -5,7 +5,7 @@ use laravel::db::{self, col};
 use serde_json::Value;
 
 use super::events::LoginTracked;
-use super::{BoxFuture, Registry, TrackablePerson, catch_panic, format_time, now, send};
+use super::{BoxFuture, Registry, TrackablePerson, catch_panic, format_time, has_usable_key, now, send};
 use crate::api::Endpoint;
 use crate::visit;
 
@@ -13,13 +13,19 @@ use crate::visit;
 /// visitor of the current request. Call it for logins the middleware can't see, such as an API
 /// token login; session logins are tracked automatically.
 pub async fn track_login<P: TrackablePerson>(user: &P) {
+    let id = user.tracking_key();
+
+    if !has_usable_key::<P>(&id) {
+        return;
+    }
+
     let tracking_data = match visit::current_visitor_hash() {
         Some(hash) => visit::tracking_data(&hash).await.unwrap_or_default(),
         None => visit::TrackingData::default(),
     };
 
     let payload = serde_json::json!({
-        "stats_user_id": user.tracking_key(),
+        "stats_user_id": id,
         "stats_user_time": format_time(user.tracking_time()),
         "ip": tracking_data.ip,
         "user_agent": tracking_data.user_agent,

@@ -43,8 +43,12 @@ pub use users::TrackablePerson;
 /// The payload's time format, validated literally by the API (`date_format:Y-m-d H:i:s P`).
 const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S %:z";
 
-/// Context key of the session user's id at the start of the request, see [`remember_session_user`].
-const SESSION_USER_KEY: &str = "simplestats.session_user";
+tokio::task_local! {
+    /// The session user's id at the start of the request, see [`remember_session_user`]. Not in
+    /// the framework's context: that is copied into every job the request queues, where a worker
+    /// would then see a logged-in user (laravel-client's `auth()->user()` is null there).
+    static SESSION_USER: Option<Value>;
+}
 
 /// The session guard's key for the logged-in user's id (`USER_ID_KEY` of laravel-rust-http, not
 /// exported through `laravel`).
@@ -92,11 +96,7 @@ pub async fn remember_session_user(request: Request, next: Next) -> Response {
     let session = request.session().ok().cloned();
     let before = session_user_id(session.as_ref());
 
-    if let Some(id) = &before {
-        laravel::context::add_hidden(SESSION_USER_KEY, id.clone());
-    }
-
-    let response = next.run(request).await;
+    let response = SESSION_USER.scope(before.clone(), next.run(request)).await;
 
     if let Some(user_id) = logged_in_user(before, session.as_ref())
         && !crate::visit::hand_over_login(&user_id)
@@ -185,7 +185,7 @@ pub(crate) async fn catch_panic<T>(work: impl Future<Output = T>) -> Option<T> {
 }
 
 pub(crate) fn session_user() -> Option<Value> {
-    laravel::context::get_hidden(SESSION_USER_KEY)
+    SESSION_USER.try_with(Clone::clone).ok().flatten()
 }
 
 /// Formats a time as the API expects it: UTC in `Y-m-d H:i:s P`, e.g. `2026-12-01 19:30:00 +00:00`.

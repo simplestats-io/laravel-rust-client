@@ -1,23 +1,22 @@
+use super::buffer::{self, PageViewBuffer, View};
+use super::job::SendPageViews;
+use super::{FLUSH_TICK, qualifies, qualifies_ping, record};
+use crate::SimplestatsServiceProvider;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::client;
 use laravel::http::{HeaderMap, HeaderValue, Method};
 use laravel::queue;
 use laravel::testing::prelude::*;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, MutexGuard};
 
-use super::buffer::{self, View};
-use super::job::SendPageViews;
-use super::{FLUSH_TICK, qualifies, qualifies_ping, record};
-use crate::SimplestatsServiceProvider;
+async fn buffered(app: &Application) -> Vec<View> {
+    app.scope(async || laravel::resolve::<PageViewBuffer>().await.unwrap().buffered())
+        .await
+}
 
-// The buffer is process-wide, so tests that touch it run one at a time...
-static LOCK: Mutex<()> = Mutex::const_new(());
-
-async fn exclusive() -> MutexGuard<'static, ()> {
-    let guard = LOCK.lock().await;
-    buffer::reset();
-    guard
+async fn pending_batch_ids(app: &Application) -> Vec<String> {
+    app.scope(async || laravel::resolve::<PageViewBuffer>().await.unwrap().pending_batch_ids())
+        .await
 }
 
 fn configure() -> ApplicationBuilder {
@@ -79,7 +78,7 @@ async fn record_all(app: &Application, views: &[(&str, i64)]) {
     let views: Vec<(String, i64)> = views.iter().map(|(page, at)| ((*page).to_owned(), *at)).collect();
     app.scope(async || {
         for (page, at) in &views {
-            record(HASH, page, *at);
+            record(HASH, page, *at).await;
         }
     })
     .await;
@@ -192,8 +191,6 @@ async fn pings_only_check_their_status(app: Application) {
 
 #[laravel::test(app = create)]
 async fn aggregates_views_per_visitor_minute_and_page(app: Application) {
-    let _lock = exclusive().await;
-
     record_all(
         &app,
         &[
@@ -208,45 +205,57 @@ async fn aggregates_views_per_visitor_minute_and_page(app: Application) {
 
     // The repeat of /b at +61 is the visitor's last page and does not count.
     assert_eq!(
-        buffer::buffered(),
+        buffered(&app).await,
         vec![view(MINUTE, 2, "/a"), view(MINUTE, 1, "/b"), view(MINUTE + 60, 1, "/b")]
     );
 }
 
 #[laravel::test(app = create)]
 async fn caps_views_per_visitor_and_day(app: Application) {
-    let _lock = exclusive().await;
-
     let views: Vec<(String, i64)> = (0..150)
         .map(|index| (format!("/p{}", index % 2), MINUTE + index))
         .collect();
     let views: Vec<(&str, i64)> = views.iter().map(|(page, at)| (page.as_str(), *at)).collect();
     record_all(&app, &views).await;
 
-    let counted: u32 = buffer::buffered().iter().map(|view| view.n).sum();
+    let counted: u32 = buffered(&app).await.iter().map(|view| view.n).sum();
     assert_eq!(counted, 100);
 
     record_all(&app, &[("/p0", MINUTE + 86_400)]).await;
-    assert!(buffer::buffered().contains(&view(MINUTE + 86_400, 1, "/p0")));
+    assert!(buffered(&app).await.contains(&view(MINUTE + 86_400, 1, "/p0")));
 }
 
 #[laravel::test(app = create)]
 async fn the_buffer_is_bounded(app: Application) {
-    let _lock = exclusive().await;
-
     app.scope(async || {
         for index in 0..10_050 {
-            record(&format!("{index:032x}"), "/", MINUTE);
+            record(&format!("{index:032x}"), "/", MINUTE).await;
         }
     })
     .await;
 
-    assert_eq!(buffer::buffered().len(), 10_000);
+    assert_eq!(buffered(&app).await.len(), 10_000);
+}
+
+#[laravel::test(app = create)]
+async fn a_view_dropped_by_a_full_buffer_does_not_count_toward_the_dedup(app: Application) {
+    let _queue = queue::fake();
+
+    app.scope(async || {
+        for index in 0..10_000 {
+            record(&format!("{index:032x}"), "/", MINUTE).await;
+        }
+        record(HASH, "/a", MINUTE).await;
+    })
+    .await;
+    app.tick(FLUSH_TICK).await.unwrap();
+    record_all(&app, &[("/a", MINUTE + 1)]).await;
+
+    assert_eq!(buffered(&app).await, vec![view(MINUTE, 1, "/a")]);
 }
 
 #[laravel::test(app = create)]
 async fn the_tick_queues_the_buffer_as_one_batch(app: Application) {
-    let _lock = exclusive().await;
     let queue = queue::fake();
 
     record_all(&app, &[("/a", MINUTE), ("/b", MINUTE + 1)]).await;
@@ -262,8 +271,8 @@ async fn the_tick_queues_the_buffer_as_one_batch(app: Application) {
             && payload["meta"] == json!({ "mode": "worker" })
             && payload["batch_id"].as_str().is_some_and(|id| id.len() == 36)
     });
-    assert!(buffer::buffered().is_empty());
-    assert!(buffer::pending_batch_ids().is_empty());
+    assert!(buffered(&app).await.is_empty());
+    assert!(pending_batch_ids(&app).await.is_empty());
 
     app.tick(FLUSH_TICK).await.unwrap();
     queue.assert_pushed_times::<SendPageViews>(1);
@@ -271,12 +280,11 @@ async fn the_tick_queues_the_buffer_as_one_batch(app: Application) {
 
 #[laravel::test(app = create)]
 async fn splits_large_buffers_into_batches_of_1000(app: Application) {
-    let _lock = exclusive().await;
     let queue = queue::fake();
 
     app.scope(async || {
         for index in 0..2500 {
-            record(&format!("{index:032x}"), "/", MINUTE);
+            record(&format!("{index:032x}"), "/", MINUTE).await;
         }
     })
     .await;
@@ -295,7 +303,6 @@ fn batch() -> SendPageViews {
 
 #[laravel::test(app = create)]
 async fn sends_the_batch_to_the_views_endpoint(app: Application) {
-    let _lock = exclusive().await;
     let http = client::fake().with("simplestats.test/*", json!({ "accepted": 1 }));
 
     app.job(batch()).await.assert_succeeded();
@@ -314,7 +321,6 @@ async fn sends_the_batch_to_the_views_endpoint(app: Application) {
 
 #[laravel::test(app = create)]
 async fn retries_keep_the_batch_id_and_stay_below_a_day(app: Application) {
-    let _lock = exclusive().await;
     let http = client::fake().with("simplestats.test/*", 503);
 
     app.job(batch()).await.assert_released_after(5.seconds());
@@ -332,7 +338,6 @@ async fn retries_keep_the_batch_id_and_stay_below_a_day(app: Application) {
 
 #[laravel::test(app = create)]
 async fn a_pause_answer_stops_counting_and_sending_until_it_expires(app: Application) {
-    let _lock = exclusive().await;
     let _http = client::fake().with("simplestats.test/*", json!({ "pause": 3600 }));
     let queue = queue::fake();
 
@@ -345,7 +350,7 @@ async fn a_pause_answer_stops_counting_and_sending_until_it_expires(app: Applica
     assert_eq!(until, Some(now + 3600));
 
     record_all(&app, &[("/a", now)]).await;
-    assert!(buffer::buffered().is_empty());
+    assert!(buffered(&app).await.is_empty());
 
     let http = client::fake().with("simplestats.test/*", json!({}));
     app.job(batch()).await.assert_succeeded();
@@ -360,7 +365,6 @@ async fn a_pause_answer_stops_counting_and_sending_until_it_expires(app: Applica
 
 #[laravel::test(app = create)]
 async fn a_pause_from_another_process_clears_the_buffer(app: Application) {
-    let _lock = exclusive().await;
     let queue = queue::fake();
 
     record_all(&app, &[("/a", MINUTE)]).await;
@@ -374,25 +378,21 @@ async fn a_pause_from_another_process_clears_the_buffer(app: Application) {
     app.tick(FLUSH_TICK).await.unwrap();
 
     queue.assert_nothing_pushed();
-    assert!(buffer::buffered().is_empty());
+    assert!(buffered(&app).await.is_empty());
 }
 
 #[laravel::test(app = create_on_sync_queue)]
 async fn page_views_are_off_on_the_sync_queue(app: Application) {
-    let _lock = exclusive().await;
-
     record_all(&app, &[("/a", MINUTE)]).await;
-    assert!(buffer::buffered().is_empty());
+    assert!(buffered(&app).await.is_empty());
     app.scope(async || assert!(!qualifies(&Method::GET, &document(), "/a", 200, &html())))
         .await;
 }
 
 #[laravel::test(app = create_without_page_views)]
 async fn page_views_can_be_disabled(app: Application) {
-    let _lock = exclusive().await;
-
     record_all(&app, &[("/a", MINUTE)]).await;
-    assert!(buffer::buffered().is_empty());
+    assert!(buffered(&app).await.is_empty());
 }
 
 #[test]

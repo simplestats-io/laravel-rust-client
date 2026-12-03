@@ -177,8 +177,28 @@ fn has_versioned_bot_name(user_agent: &str) -> bool {
     })
 }
 
-/// Builds the shared detector, which takes a moment and some memory, so the first request does
-/// not pay for it. Blocking: call it from a blocking task.
+pub(crate) const WARMUP_TICK: &str = "simplestats:warm-bot-detection";
+
+/// Builds the shared detector when the server starts, which takes a moment and some memory, so
+/// the first request does not pay for it. Only the server detects bots, so workers and commands
+/// skip it. Later ticks find the detector built and return at once.
+pub(crate) fn register_warmup(app: &mut laravel::container::Registrar) {
+    if cfg!(feature = "bot-detection") && app.config().app.env.is_production() {
+        use laravel::time::ToSpan;
+
+        app.ticks()
+            // A detached thread, not spawn_blocking: the runtime waits for blocking tasks on
+            // shutdown, so a server stopped right after start would wait for the build.
+            .every(24.hours(), || async {
+                std::thread::spawn(warm);
+            })
+            .name(WARMUP_TICK)
+            .immediately()
+            .when(|host| host.is_server());
+    }
+}
+
+/// Builds the shared detector. Blocking: call it from a blocking task.
 pub fn warm() {
     #[cfg(feature = "bot-detection")]
     let _ = ua_detector::shared();

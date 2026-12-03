@@ -1,9 +1,10 @@
 use laravel::config::Section;
+use laravel::container::Inject;
 use laravel::queue::{Attempt, Queueable, job};
 use laravel::time::{ToSpan, ZonedDateTimeArithmetic};
 use serde_json::{Value, json};
 
-use super::buffer::{self, View};
+use super::buffer::{PageViewBuffer, View};
 use crate::api::{self, Endpoint};
 use crate::config::Config;
 
@@ -25,8 +26,8 @@ pub struct SendPageViews {
 
 #[job(name = "simplestats.send_page_views", tries = 9)]
 impl SendPageViews {
-    async fn handle(self, config: Section<Config>, attempt: &Attempt) {
-        if buffer::is_paused_shared().await {
+    async fn handle(self, config: Section<Config>, buffer: Inject<PageViewBuffer>, attempt: &Attempt) {
+        if buffer.is_paused_shared().await {
             return;
         }
 
@@ -38,7 +39,7 @@ impl SendPageViews {
         let response = match response {
             Ok(response) if response.successful() => {
                 if let Some(pause) = response.json::<Value>().ok().as_ref().and_then(pause_seconds) {
-                    buffer::pause_for(pause).await;
+                    buffer.pause_for(pause).await;
                 }
                 return;
             }

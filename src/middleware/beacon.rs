@@ -116,7 +116,7 @@ pub(crate) fn context(info: &RequestInfo, config: &Config, own_domains: &[String
     let parsed = url::Url::parse(referer).ok();
 
     Some(BeaconContext {
-        page: parsed.as_ref().map(|url| url.path().to_owned()),
+        page: referer_path(referer),
         query: parsed
             .as_ref()
             .and_then(url::Url::query)
@@ -124,6 +124,18 @@ pub(crate) fn context(info: &RequestInfo, config: &Config, own_domains: &[String
             .unwrap_or_default(),
         hotlinked: false,
     })
+}
+
+/// The referer's path as PHP's `parse_url` gives it: raw (no dot segments resolved, no
+/// re-encoding) and `None` when the url has none, as in `https://app.test`.
+fn referer_path(referer: &str) -> Option<String> {
+    let without_query = referer.split(['?', '#']).next().unwrap_or_default();
+    let after_authority = match without_query.split_once("://") {
+        Some((_, rest)) => &rest[rest.find('/')?..],
+        None => without_query,
+    };
+
+    (!after_authority.is_empty()).then(|| after_authority.to_owned())
 }
 
 /// A site on another registrable domain never sends the app's session cookie, so in session
@@ -165,6 +177,17 @@ mod tests {
             headers,
             has_session_cookie: false,
         }
+    }
+
+    #[test]
+    fn reads_the_referer_path_like_php() {
+        assert_eq!(referer_path("https://app.test"), None);
+        assert_eq!(referer_path("https://app.test?utm_source=x"), None);
+        assert_eq!(referer_path("https://app.test/"), Some("/".to_owned()));
+        assert_eq!(
+            referer_path("https://app.test/a/../b%2F?x=1#top"),
+            Some("/a/../b%2F".to_owned())
+        );
     }
 
     #[test]

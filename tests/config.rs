@@ -62,3 +62,19 @@ async fn never_prints_the_api_token() {
     assert!(printed.contains("api_token: Some(\"[redacted]\")"), "{printed}");
     assert!(printed.contains("queue: \"default\""), "{printed}");
 }
+
+#[cfg(feature = "bot-detection")]
+#[laravel::test]
+async fn warms_the_bot_detector_in_production_servers_through_a_tick() {
+    let app = common::configure().with_envs([("APP_ENV", "production")]).create();
+
+    app.tick("simplestats:warm-bot-detection").await.unwrap();
+}
+
+#[laravel::test]
+#[should_panic(expected = "no tick is named")]
+async fn does_not_warm_the_bot_detector_outside_production() {
+    let app = common::create();
+
+    let _ = app.tick("simplestats:warm-bot-detection").await;
+}

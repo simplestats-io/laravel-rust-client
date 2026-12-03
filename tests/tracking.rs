@@ -150,6 +150,7 @@ fn routes(routing: &mut Routing, _: &AppConfig) {
         route.get("/register-failing", register_failing);
         route.get("/failing", failing);
         route.get("/login", login);
+        route.get("/verify", verify);
         route.get("/order-rolled-back", order_rolled_back);
         route.get("/order-committed", order_committed);
     });
@@ -159,6 +160,17 @@ fn routes(routing: &mut Routing, _: &AppConfig) {
 pub async fn login(session: Session) -> &'static str {
     let user = user("taylor@laravel.com", true).await;
     session.put("_auth", json!({ "web": { "id": user.id } }));
+
+    "ok"
+}
+
+async fn verify_first_user() {
+    let mut user = User::find_or_fail(1).await.unwrap();
+    update!(user { verified: true }).await.unwrap();
+}
+
+pub async fn verify() -> &'static str {
+    verify_first_user().await;
 
     "ok"
 }
@@ -345,20 +357,35 @@ async fn waits_for_the_tracking_condition(app: Application) {
     assert_eq!(sent(&queue, Endpoint::User).len(), 1);
 }
 
-#[laravel::test(app = create_app)]
+#[laravel::test(app = create_app_with_routes)]
 async fn counts_the_skipped_login_when_the_condition_passes_in_the_users_session(app: Application) {
     let queue = queue::fake();
 
-    let mut user = app.scope(async || user("taylor@laravel.com", false).await).await;
+    let user = app.scope(async || user("taylor@laravel.com", false).await).await;
 
+    app.get("/verify")
+        .with_session(json!({ "_auth": { "web": { "id": user.id } } }))
+        .await
+        .assert_ok();
+
+    assert_eq!(sent(&queue, Endpoint::User)[0]["add_login"], json!(true));
+}
+
+#[laravel::test(app = create_app)]
+async fn counts_no_login_when_the_condition_passes_in_a_queued_job(app: Application) {
+    let queue = queue::fake();
+
+    let user = app.scope(async || user("taylor@laravel.com", false).await).await;
+
+    // A worker restores the hidden context of the request that queued the job; what the client
+    // used to store there made the job look like a request of the logged-in user.
     app.scope(async || {
-        // What the session middleware remembers for a request of the logged-in user...
         laravel::context::add_hidden("simplestats.session_user", user.id);
-        update!(user { verified: true }).await.unwrap();
+        verify_first_user().await;
     })
     .await;
 
-    assert_eq!(sent(&queue, Endpoint::User)[0]["add_login"], json!(true));
+    assert_eq!(sent(&queue, Endpoint::User)[0]["add_login"], json!(false));
 }
 
 #[laravel::test(app = create_app)]
@@ -386,6 +413,40 @@ async fn tracks_logins(app: Application) {
     assert_eq!(payloads[0]["ip"], Value::Null);
     assert!(payloads[0]["time"].as_str().unwrap().ends_with(" +00:00"));
     events.assert_dispatched_times::<LoginTracked>(1);
+}
+
+/// A user whose overridden `tracking_key` has no value.
+#[model(table = "users")]
+pub struct KeylessUser {
+    pub id: i64,
+    pub email: String,
+    pub verified: bool,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+}
+
+impl TrackablePerson for KeylessUser {
+    fn tracking_key(&self) -> Value {
+        Value::Null
+    }
+}
+
+#[laravel::test(app = create_app)]
+async fn skips_logins_without_a_usable_key(app: Application) {
+    let queue = queue::fake();
+
+    app.scope(async || {
+        let user = create!(KeylessUser {
+            email: "taylor@laravel.com",
+            verified: true
+        })
+        .await
+        .unwrap();
+        track_login(&user).await;
+    })
+    .await;
+
+    assert!(sent(&queue, Endpoint::Login).is_empty());
 }
 
 #[laravel::test(app = create_app)]

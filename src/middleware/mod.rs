@@ -400,7 +400,7 @@ impl Tracking<'_> {
         let anchor = self.storage.get(self.visitor_hash).await;
 
         if let Some(anchor_hash) = anchor.as_ref().and_then(|stored| stored.anchor_on(day)) {
-            crate::page_views::record(anchor_hash, &page, request_time.timestamp().as_second());
+            crate::page_views::record(anchor_hash, &page, request_time.timestamp().as_second()).await;
         }
     }
 }

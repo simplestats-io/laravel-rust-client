@@ -1,5 +1,5 @@
 use laravel::config::{Config as AppConfig, Env};
-use laravel::container::{Container, Registrar};
+use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 
 use crate::config::Config;
@@ -56,6 +56,7 @@ impl ServiceProvider for SimplestatsServiceProvider {
     // Each feature registers itself from its own module, so features can change independently...
     fn register(&self, app: &mut Registrar) {
         commands::register(app);
+        page_views::bind(app);
 
         if !app.config().section::<Config>().enabled {
             return;
@@ -64,19 +65,10 @@ impl ServiceProvider for SimplestatsServiceProvider {
         middleware::register(app);
         tracking::register(app, &self.tracking);
         page_views::register(app);
+        rules::bot::register_warmup(app);
 
         for register in &self.typed {
             register(app);
         }
-    }
-
-    async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        let config = app.config();
-
-        if config.section::<Config>().enabled && config.app.env.is_production() {
-            std::thread::spawn(rules::bot::warm);
-        }
-
-        Ok(())
     }
 }
