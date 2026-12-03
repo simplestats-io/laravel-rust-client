@@ -2,6 +2,24 @@
 
 All notable changes to `simplestats-laravel-rust-client` will be documented in this file.
 
+## v1.0.2 - 2026-12-03
+
+### Security
+
+- Referer skip hints are checked with a single cache read, and a referer host over 253 bytes or with many labels no longer costs one cache lookup per label.
+- Tracking codes, referer and entry page are cut to 255 bytes before they are stored for the day, so a link with very long UTM values can no longer make the default cookie session unsavable.
+
+### Fixed
+
+- A visitor whose first tracked event was inside a database transaction that rolled back is no longer lost for the day; the visitor is queued outside the transaction and still reaches the API before its events.
+- A panic in your TrackablePerson / TrackablePayment methods or the visitor properties resolver is reported instead of unwinding into your create!/update! or request.
+- Custom properties are capped to what the API accepts (at most 50, names and texts cut to 252 characters, nested values dropped), and an empty set is no longer sent.
+- A forwarded page (?page= / X-Page) with a query string or fragment is judged by its path for page views and except.
+- Plain addresses in blocked_ips match regardless of IPv6 notation and case.
+- A registration or payment with an empty tracking_key is reported and skipped instead of being rejected by the API on every attempt.
+- A request the API rejects with a 4xx is no longer logged as "failed after all retries".
+- Updated sha2 to 0.11.
+
 ## v1.0.1 - 2026-12-01
 
 ### Changed
