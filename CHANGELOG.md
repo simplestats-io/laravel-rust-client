@@ -2,6 +2,20 @@
 
 All notable changes to `simplestats-laravel-rust-client` will be documented in this file.
 
+## v1.0.3 - 2026-12-03
+
+### Fixed
+
+- A registration tracked inside a queued job no longer counts as a login: the logged-in user of the request was copied into the context of every job the request queued.
+- The page view buffer belongs to the application instead of the process, so several applications in one process (tests included) no longer share their views and pause.
+- A page view batch is removed from the buffer only after it was pushed to the queue, so a failed push keeps the batch and its batch id for the next flush.
+- A view dropped because the buffer is full no longer counts toward the visitor's daily cap and repeat check.
+- A login of a user without a usable key is skipped instead of being rejected by the API.
+- The entry page of a beacon visit is read from the referer like PHP's `parse_url` does: raw path, and none for a bare domain.
+- The bot detection warmup (feature `bot-detection`, production) runs only in the server, on a detached thread, so queue workers and commands skip it and a stopped server no longer waits for it.
+
+Update with `cargo update -p simplestats-laravel-rust-client`.
+
 ## v1.0.2 - 2026-12-03
 
 ### Security
