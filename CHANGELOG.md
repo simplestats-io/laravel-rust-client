@@ -2,6 +2,18 @@
 
 All notable changes to `simplestats-laravel-rust-client` will be documented in this file.
 
+## v1.1.0 - 2026-12-04
+
+### Upgrade notes
+
+This release requires Laravel for Rust 0.2. Upgrade your application to `laravel-rust = "0.2"` together with this package (see the upgrade guide bundled with `laravel-rust` in `docs/upgrade.md`). Applications that stay on Laravel for Rust 0.1 keep using version 1.0 of this package.
+
+### Changed
+
+- Support Laravel for Rust 0.2
+
+**Full Changelog**: https://github.com/simplestats-io/laravel-rust-client/compare/v1.0.3...v1.1.0
+
 ## v1.0.3 - 2026-12-03
 
 ### Fixed
