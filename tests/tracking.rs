@@ -118,6 +118,8 @@ impl ResolvesVisitorCustomProperties for AbTest {
     }
 }
 
+laravel::db::migrations!(fn migrations = "tests/fixtures/migrations");
+
 fn configure() -> laravel::foundation::ApplicationBuilder {
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
@@ -126,7 +128,7 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
             ("SIMPLESTATS_API_TOKEN", "test-token"),
             ("DATABASE_URL", "sqlite::memory:"),
         ])
-        .with_migrations(laravel::db::migrations!("tests/fixtures/migrations"))
+        .with_migrations(migrations())
         .refresh_database()
         .with_providers(|providers| {
             providers.add(

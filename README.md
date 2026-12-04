@@ -25,7 +25,7 @@ Everything runs on your server: no JavaScript snippet, no cookies of its own, no
 
 ## Requirements
 
-- Laravel Rust 0.1 (`laravel-rust` crate)
+- Laravel Rust 0.2 (`laravel-rust` crate). Use version 1.0 of this package with Laravel Rust 0.1.
 - Rust 1.99 or later
 - A queue connection other than `sync` for page views (see [Queue](#queue))
 - A SimpleStats project and its API token
